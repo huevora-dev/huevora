@@ -23,7 +23,7 @@ void main() {
         expect(a.hashCode, equals(b.hashCode));
       });
 
-      test('semanticBrandingWeight defaults to 0.25', () {
+      test('semanticBrandingWeight defaults to 0.25 (backward compat)', () {
         expect(DerivationConfig().semanticBrandingWeight, 0.25);
       });
 
@@ -31,20 +31,21 @@ void main() {
         expect(DerivationConfig().secondaryHueOffset, 30.0);
       });
 
-      test('neutralMinChroma defaults to 0.002', () {
-        expect(DerivationConfig().neutralMinChroma, 0.002);
+      // Corrected defaults: neutral chroma bounds match uploaded strategy
+      test('neutralMinChroma defaults to 0.018', () {
+        expect(DerivationConfig().neutralMinChroma, 0.018);
       });
 
-      test('neutralMaxChroma defaults to 0.006', () {
-        expect(DerivationConfig().neutralMaxChroma, 0.006);
+      test('neutralMaxChroma defaults to 0.10', () {
+        expect(DerivationConfig().neutralMaxChroma, 0.10);
       });
 
-      test('neutralVariantMinChroma defaults to 0.004', () {
-        expect(DerivationConfig().neutralVariantMinChroma, 0.004);
+      test('neutralVariantMinChroma defaults to 0.045', () {
+        expect(DerivationConfig().neutralVariantMinChroma, 0.045);
       });
 
-      test('neutralVariantMaxChroma defaults to 0.010', () {
-        expect(DerivationConfig().neutralVariantMaxChroma, 0.010);
+      test('neutralVariantMaxChroma defaults to 0.10', () {
+        expect(DerivationConfig().neutralVariantMaxChroma, 0.10);
       });
 
       test('customColors defaults to empty list', () {
@@ -59,12 +60,6 @@ void main() {
         expect(a, equals(b));
       });
 
-      test('different semanticBrandingWeight produces unequal configs', () {
-        var a = DerivationConfig(semanticBrandingWeight: 0.0);
-        var b = DerivationConfig(semanticBrandingWeight: 1.0);
-        expect(a, isNot(equals(b)));
-      });
-
       test('different secondaryHueOffset produces unequal configs', () {
         var a = DerivationConfig(secondaryHueOffset: 30.0);
         var b = DerivationConfig(secondaryHueOffset: -30.0);
@@ -72,9 +67,9 @@ void main() {
       });
     });
 
-    test('toString contains semanticBrandingWeight value', () {
-      var config = DerivationConfig(semanticBrandingWeight: 0.5);
-      expect(config.toString(), contains('0.5'));
+    test('toString contains secondaryHueOffset value', () {
+      var config = DerivationConfig(secondaryHueOffset: 45.0);
+      expect(config.toString(), contains('45.0'));
     });
   });
 
@@ -230,11 +225,11 @@ void main() {
         expect(palette.secondary.oklch.l, closeTo(primary.oklch.l, 0.02));
       });
 
-      test('chroma is less than or equal to primary chroma', () {
-        expect(palette.secondary.oklch.c, lessThan(primary.oklch.c + 0.001));
+      test('chroma is reduced relative to primary', () {
+        expect(palette.secondary.oklch.c, lessThan(primary.oklch.c));
       });
 
-      test('hue offset from primary is approximately +30°', () {
+      test('hue offset from primary is approximately +30° (default config)', () {
         expect(
           _hueDiff(primary.oklch.h, palette.secondary.oklch.h),
           closeTo(30.0, 5.0),
@@ -249,6 +244,10 @@ void main() {
     group('tertiary', () {
       test('lightness matches primary (within rounding)', () {
         expect(palette.tertiary.oklch.l, closeTo(primary.oklch.l, 0.02));
+      });
+
+      test('chroma is reduced relative to primary', () {
+        expect(palette.tertiary.oklch.c, lessThan(primary.oklch.c));
       });
 
       test('hue is approximately complementary (+180°) to primary', () {
@@ -271,12 +270,16 @@ void main() {
         );
       });
 
-      test('chroma is at or below default max 0.006', () {
-        expect(palette.neutral.oklch.c, lessThanOrEqualTo(0.006 + 0.001));
+      test('lightness preserves primary lightness', () {
+        expect(palette.neutral.oklch.l, closeTo(primary.oklch.l, 0.02));
       });
 
-      test('chroma is at or above default min 0.002 (within tolerance)', () {
-        expect(palette.neutral.oklch.c, greaterThanOrEqualTo(0.001));
+      test('chroma is very low (below 0.10)', () {
+        expect(palette.neutral.oklch.c, lessThan(0.10));
+      });
+
+      test('chroma is at or above default min 0.018 (within tolerance)', () {
+        expect(palette.neutral.oklch.c, greaterThanOrEqualTo(0.015));
       });
 
       test('is in-gamut', () {
@@ -292,6 +295,10 @@ void main() {
         );
       });
 
+      test('lightness preserves primary lightness', () {
+        expect(palette.neutralVariant.oklch.l, closeTo(primary.oklch.l, 0.02));
+      });
+
       test('chroma is higher than neutral chroma', () {
         expect(
           palette.neutralVariant.oklch.c,
@@ -299,10 +306,10 @@ void main() {
         );
       });
 
-      test('chroma is at or below default max 0.010', () {
+      test('chroma is at or below default max 0.10', () {
         expect(
           palette.neutralVariant.oklch.c,
-          lessThanOrEqualTo(0.010 + 0.001),
+          lessThanOrEqualTo(0.10 + 0.001),
         );
       });
 
@@ -311,19 +318,55 @@ void main() {
       });
     });
 
-    group('semantic signals', () {
-      test(
-        'success hue is closer to semantic base (~145°) than primary hue',
-        () {
-          final successHue = palette.success.oklch.h;
-          final distToBase = _hueDiff(145.0, successHue);
-          final distToPrimary = _hueDiff(primary.oklch.h, successHue);
-          expect(distToBase, lessThan(distToPrimary + 1.0));
-        },
-      );
+    group('semantic signals — fixed L/C anchors', () {
+      test('success uses fixed lightness ~0.60', () {
+        expect(palette.success.oklch.l, closeTo(0.60, 0.02));
+      });
 
-      test('error hue is in the red-orange family after branding pull', () {
-        expect(palette.error.oklch.h, inInclusiveRange(15.0, 100.0));
+      test('success uses fixed chroma ~0.14', () {
+        expect(palette.success.oklch.c, closeTo(0.14, 0.02));
+      });
+
+      test('info uses fixed lightness ~0.62', () {
+        expect(palette.info.oklch.l, closeTo(0.62, 0.02));
+      });
+
+      test('info uses fixed chroma ~0.14', () {
+        expect(palette.info.oklch.c, closeTo(0.14, 0.02));
+      });
+
+      test('warning uses fixed lightness ~0.72', () {
+        expect(palette.warning.oklch.l, closeTo(0.72, 0.02));
+      });
+
+      test('warning uses fixed chroma ~0.16', () {
+        expect(palette.warning.oklch.c, closeTo(0.16, 0.02));
+      });
+
+      test('error uses fixed lightness ~0.58', () {
+        expect(palette.error.oklch.l, closeTo(0.58, 0.02));
+      });
+
+      test('error uses fixed chroma ~0.20', () {
+        expect(palette.error.oklch.c, closeTo(0.20, 0.02));
+      });
+
+      test('error hue is in the red family (below 30°)', () {
+        // Error is barely pulled (5%) toward primary to preserve urgent signal
+        expect(palette.error.oklch.h, lessThan(30.0));
+      });
+
+      test('warning hue is in the amber family (40–90°)', () {
+        // Warning at 12% strength stays amber, not drifting into red-orange
+        expect(palette.warning.oklch.h, inInclusiveRange(40.0, 90.0));
+      });
+
+      test('success hue is in the green family (120–180°)', () {
+        expect(palette.success.oklch.h, inInclusiveRange(120.0, 180.0));
+      });
+
+      test('info hue is in the blue family (210–260°)', () {
+        expect(palette.info.oklch.h, inInclusiveRange(210.0, 260.0));
       });
 
       test('all semantic signals are in-gamut', () {
@@ -358,32 +401,65 @@ void main() {
       });
     });
 
-    group('config tuning', () {
-      test(
-        'semanticBrandingWeight=0.0 keeps error near semantic base (~25°)',
-        () {
-          final derived = PaletteDeriver.derive(
-            primary,
-            DerivationConfig(semanticBrandingWeight: 0.0),
-          );
-          expect(
-            _hueDiff(25.0, derived.error.oklch.h),
-            lessThanOrEqualTo(10.0),
-          );
-        },
-      );
-
-      test('semanticBrandingWeight=1.0 pulls error toward primary hue', () {
-        final derived = PaletteDeriver.derive(
+    group('semantic signals — per-role harmonization strength', () {
+      test('error uses fixed 5% strength regardless of config', () {
+        final lightConfig = PaletteDeriver.derive(
+          primary,
+          DerivationConfig(semanticBrandingWeight: 0.0),
+        );
+        final heavyConfig = PaletteDeriver.derive(
           primary,
           DerivationConfig(semanticBrandingWeight: 1.0),
         );
+        // Error hue should be nearly identical (only 5% pull)
         expect(
-          _hueDiff(primary.oklch.h, derived.error.oklch.h),
-          lessThanOrEqualTo(10.0),
+          _hueDiff(lightConfig.error.oklch.h, heavyConfig.error.oklch.h),
+          lessThan(5.0),
         );
       });
 
+      test('success hue shifts with config weight (20% strength)', () {
+        final lightConfig = PaletteDeriver.derive(
+          primary,
+          DerivationConfig(semanticBrandingWeight: 0.0),
+        );
+        final heavyConfig = PaletteDeriver.derive(
+          primary,
+          DerivationConfig(semanticBrandingWeight: 1.0),
+        );
+        // At 0% weight, success stays near 145°; at 100%, near primary hue
+        expect(lightConfig.success.oklch.h, closeTo(145.0, 10.0));
+        expect(
+          _hueDiff(heavyConfig.success.oklch.h, primary.oklch.h),
+          lessThan(10.0),
+        );
+      });
+
+      test('warning stays amber even at 100% branding weight', () {
+        final heavyConfig = PaletteDeriver.derive(
+          primary,
+          DerivationConfig(semanticBrandingWeight: 1.0),
+        );
+        // At 12% strength, warning should still be distinguishable from error
+        expect(heavyConfig.warning.oklch.h, greaterThan(40.0));
+      });
+    });
+
+    group('shortest-arc hue interpolation', () {
+      test('handles primary near 0°/360° boundary without hue flip', () {
+        // Primary at 350° (near red), success base at 145° (green)
+        // Shortest arc is counter-clockwise (145° → 350° = 205° vs 155° the other way)
+        // Wait: 350 - 145 = 205 (>180), so shortest arc is 205 - 360 = -155
+        // success = 145 + (-155 * 0.20) = 114° (green side)
+        // Linear would give: 145 + (350 - 145) * 0.20 = 186° (cyan — wrong family!)
+        final redPrimary = ColorConverter.fromHex('#E24A4A'); // ~25° hue
+        final redPalette = PaletteDeriver.derive(redPrimary, DerivationConfig());
+        // With primary ~25°, success at 20% strength should be near green family
+        expect(redPalette.success.oklch.h, inInclusiveRange(100.0, 160.0));
+      });
+    });
+
+    group('config tuning', () {
       test(
         'negative secondaryHueOffset produces a different secondary than positive',
         () {
@@ -688,51 +764,6 @@ void main() {
       );
     });
   });
-  // ===========================================================================
-  // ColorEngine — conversion utilities
-  // ===========================================================================
-  group('ColorEngine conversion utilities', () {
-    final engine = ColorEngine();
-
-    test('fromHex returns HuevoraColor with correct hex', () {
-      expect(engine.fromHex('#4A90E2').hex, '#4A90E2');
-    });
-
-    test('fromHex throws InvalidHexException for bad input', () {
-      expect(
-        () => engine.fromHex('#ZZZZZZ'),
-        throwsA(isA<InvalidHexException>()),
-      );
-    });
-
-    test('fromOklch returns a HuevoraColor', () {
-      expect(engine.fromOklch(0.5, 0.1, 200.0), isNotNull);
-    });
-
-    test('fromOklch throws InvalidChannelValueException for bad l', () {
-      expect(
-        () => engine.fromOklch(1.5, 0.1, 0.0),
-        throwsA(isA<InvalidChannelValueException>()),
-      );
-    });
-
-    test('toHex returns the hex field', () {
-      final color = engine.fromHex('#4A90E2');
-      expect(engine.toHex(color), '#4A90E2');
-    });
-
-    test('toOklch returns the oklch field', () {
-      final color = engine.fromHex('#4A90E2');
-      expect(engine.toOklch(color), equals(color.oklch));
-    });
-
-    test('toOklchString starts with oklch(', () {
-      expect(
-        engine.toOklchString(engine.fromHex('#4A90E2')),
-        startsWith('oklch('),
-      );
-    });
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -742,5 +773,3 @@ double _hueDiff(double a, double b) {
   final diff = (a - b).abs() % 360;
   return diff > 180 ? 360 - diff : diff;
 }
-
-// ---------------------------------

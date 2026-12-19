@@ -4,28 +4,56 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  analyze:
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        sdk: [stable]
-
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-
       - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: ${{ matrix.sdk }}
-
-      - run: dart pub get
-
+        with: { sdk: stable, cache: true }
+      - run: dart pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-warnings
 
-      - run: dart analyze
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: analyze
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with: { sdk: stable, cache: true }
+      - run: dart pub get --enforce-lockfile
+      - run: dart test --coverage=coverage test/unit test/property test/contract test/integration
+      - run: dart pub global activate coverage && dart pub global run coverage:format_coverage --lcov --in=coverage --out=coverage/lcov.info --packages=.dart_tool/package_config.json --report-on=lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          retention-days: 7
 
-      - run: dart test
-
-      - run: dart pub publish --dry-run
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with: { sdk: stable, cache: true }
+      - run: dart pub get --enforce-lockfile
+      - run: dart test test/golden
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: test/golden/**/*.png
+          retention-days: 7
