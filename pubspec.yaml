@@ -1,4 +1,4 @@
-name: huevora
+name: huevora_workspace
 description:
   A production-grade color engine for Dart. Derive complete design-system
   palettes from a single hex color, generate Material-style tonal palettes,
@@ -8,9 +8,13 @@ homepage: https://github.com/huevora-dev/huevora
 repository: https://github.com/huevora-dev/huevora
 issue_tracker: https://github.com/huevora-dev/huevora/issues
 documentation: https://pub.dev/documentation/huevora/latest
+publish_to: "none" # Remove this line if you wish to publish to pub.dev
 
 environment:
-  sdk: ^3.12.0
+  sdk: ^3.13.2
+
+workspace:
+  - "packages/*"
 
 # Add regular dependencies here.
 dependencies:
