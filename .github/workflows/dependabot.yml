@@ -1,0 +1,9 @@
+# Keeps pinned GitHub Actions SHAs current. Pub dependencies are updated
+# manually (workspace support for the pub ecosystem has not been verified).
+
+version: 2
+updates:
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: weekly

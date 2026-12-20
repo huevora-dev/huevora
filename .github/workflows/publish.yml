@@ -1,0 +1,162 @@
+# Huevora release: tag-triggered, OIDC-authenticated, environment-gated.
+#
+# Tags:
+#   huevora-v{{version}}       -> huevora
+#   huevora_cli-v{{version}}   -> huevora_cli
+#
+# The first publication of huevora_cli must be manual.
+# The engine must be published before the CLI.
+
+name: Publish
+
+on:
+  push:
+    tags:
+    - 'huevora-v[0-9]+.[0-9]+.[0-9]+*'
+    - 'huevora_cli-v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Check tag, pubspec and changelog agree
+    runs-on: ubuntu-latest
+
+    outputs:
+      directory: ${{ steps.check.outputs.directory }}
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      with:
+        sdk: stable
+
+    - name: Validate release metadata
+      id: check
+      env:
+        TAG: ${{ github.ref_name }}
+      run: dart tool/check_release.dart "$TAG"
+
+    - name: Verify engine release prerequisite
+      if: ${{ steps.check.outputs.directory == 'packages/huevora-cli' }}
+      env:
+        ENGINE_PUBLISHED: ${{ vars.HUEVORA_ENGINE_PUBLISHED }}
+      run: |
+        if [ "$ENGINE_PUBLISHED" != "true" ]; then
+          echo "::error::Cannot publish huevora_cli before huevora 2.0.0 is published."
+          echo "::error::Set HUEVORA_ENGINE_PUBLISHED=true after verifying the engine release."
+          exit 1
+        fi
+
+    - name: Verify release commit is on main
+      run: |
+        git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+          echo "::error::Release tags must point to commits merged into main."
+          exit 1
+        }
+
+  verify:
+    name: Analyze and test at the tagged commit
+    needs: guard
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      with:
+        sdk: '3.12.3'
+
+    - name: Resolve dependencies
+      env:
+        DIRECTORY: ${{ needs.guard.outputs.directory }}
+      run: dart pub get --directory "$DIRECTORY"
+
+    - name: Analyze
+      env:
+        DIRECTORY: ${{ needs.guard.outputs.directory }}
+      run: dart analyze --fatal-infos "$DIRECTORY"
+
+    - name: Test
+      working-directory: ${{ needs.guard.outputs.directory }}
+      run: dart test
+      
+    - name: Publication dry run
+      env:
+        DIRECTORY: ${{ needs.guard.outputs.directory }}
+      run: dart pub publish --dry-run --directory "$DIRECTORY"
+
+  publish:
+    name: Publish to pub.dev
+    needs: [ guard, verify ]
+    runs-on: ubuntu-latest
+
+    environment: pub.dev
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      with:
+        sdk: stable
+
+    - name: Resolve dependencies
+      env:
+        DIRECTORY: ${{ needs.guard.outputs.directory }}
+      run: dart pub get --directory "$DIRECTORY"
+
+    - name: Publish
+      env:
+        DIRECTORY: ${{ needs.guard.outputs.directory }}
+      run: dart pub publish --force --directory "$DIRECTORY"
+
+  release:
+    name: GitHub Release
+    needs: [ guard, publish ]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      with:
+        sdk: stable
+
+    - name: Create release from CHANGELOG
+      env:
+        TAG: ${{ github.ref_name }}
+        PRERELEASE: ${{ needs.guard.outputs.prerelease }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        dart tool/check_release.dart "$TAG" --notes "$RUNNER_TEMP/notes.md"
+
+        FLAG=""
+        if [ "$PRERELEASE" = "true" ]; then
+          FLAG="--prerelease"
+        fi
+
+        gh release create "$TAG" \
+          --repo "$GITHUB_REPOSITORY" \
+          --title "$TAG" \
+          --notes-file "$RUNNER_TEMP/notes.md" \
+          --verify-tag $FLAG

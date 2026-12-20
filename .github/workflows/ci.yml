@@ -1,59 +1,189 @@
+# Huevora CI: validation only. Never publishes (see publish.yml).
+#
+# Directory names are the only package-layout knowledge in this file; if a
+# package directory is renamed, change ENGINE_DIR / CLI_DIR below.
+#
+# SDK floor: the matrices below hardcode 3.12.3 (D-029). Keep them in sync
+# with `environment: sdk: ^3.12.3` in every pubspec (GitHub matrices cannot
+# read the env context).
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'rewrite/**']
+  push:
+    branches: [main, 'rewrite/**']
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  ENGINE_DIR: packages/huevora
+  CLI_DIR: packages/huevora-cli
+
 jobs:
-  analyze:
+  static:
+    name: Format and analyze
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with: { sdk: stable, cache: true }
-      - run: dart pub get --enforce-lockfile
-      - run: dart format --output=none --set-exit-if-changed .
-      - run: dart analyze --fatal-warnings
-
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: analyze
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with: { sdk: stable, cache: true }
-      - run: dart pub get --enforce-lockfile
-      - run: dart test --coverage=coverage test/unit test/property test/contract test/integration
-      - run: dart pub global activate coverage && dart pub global run coverage:format_coverage --lcov --in=coverage --out=coverage/lcov.info --packages=.dart_tool/package_config.json --report-on=lib
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: coverage
-          path: coverage/lcov.info
-          retention-days: 7
-
-  golden:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with: { sdk: stable, cache: true }
-      - run: dart pub get --enforce-lockfile
-      - run: dart test test/golden
-      - if: failure()
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with:
-          name: golden-failures
-          path: test/golden/**/*.png
-          retention-days: 7
+          sdk: stable
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed packages tool
+      - run: dart analyze --fatal-infos ${{ env.ENGINE_DIR }} ${{ env.CLI_DIR }} tool
+
+  test-engine-vm:
+    name: Engine tests (VM, ${{ matrix.os }}, ${{ matrix.sdk }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        sdk: ['3.12.3', stable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get
+      # Includes the architecture (import-boundary) test.
+      - run: dart test -p vm
+        working-directory: ${{ env.ENGINE_DIR }}
+
+  # D-008 guarantee G2: the golden corpus must produce identical canonical
+  # HEX on every compiler. Tests that need dart:io must be @TestOn('vm').
+  test-engine-web:
+    name: Engine tests (${{ matrix.compiler }}, ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['3.12.3', stable]
+        compiler: [dart2js, dart2wasm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get
+      - run: dart test -p chrome -c ${{ matrix.compiler }}
+        working-directory: ${{ env.ENGINE_DIR }}
+
+  test-cli:
+    name: CLI tests (${{ matrix.os }}, ${{ matrix.sdk }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        sdk: ['3.12.3', stable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get
+      - run: dart test
+        working-directory: ${{ env.CLI_DIR }}
+
+  # Requires `coverage` as a dev_dependency of each package (D-019), so the
+  # version is pinned by the lockfile rather than globally activated.
+  coverage:
+    name: Coverage gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - name: Engine coverage (minimum 90 percent lines)
+        working-directory: ${{ env.ENGINE_DIR }}
+        run: |
+          dart run coverage:test_with_coverage
+          dart run ${{ github.workspace }}/tool/check_coverage.dart coverage/lcov.info 90
+      - name: CLI coverage (minimum 70 percent lines)
+        working-directory: ${{ env.CLI_DIR }}
+        run: |
+          dart run coverage:test_with_coverage
+          dart run ${{ github.workspace }}/tool/check_coverage.dart coverage/lcov.info 70
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: coverage-lcov
+          path: |
+            ${{ env.ENGINE_DIR }}/coverage/lcov.info
+            ${{ env.CLI_DIR }}/coverage/lcov.info
+          retention-days: 14
+
+  publish-dry-run-engine:
+    name: Publish dry run (engine)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart pub publish --dry-run
+        working-directory: ${{ env.ENGINE_DIR }}
+
+  # The CLI depends on the published engine, so its dry run only passes after
+  # engine 2.0.0 is on pub.dev. Set the repository variable
+  # HUEVORA_ENGINE_PUBLISHED=true after that release to enable this job.
+  publish-dry-run-cli:
+    name: Publish dry run (CLI)
+    if: ${{ vars.HUEVORA_ENGINE_PUBLISHED == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart pub publish --dry-run
+        working-directory: ${{ env.CLI_DIR }}
+
+  # Single required status check for branch protection.
+  ci-success:
+    name: CI success
+    if: ${{ always() }}
+    needs:
+      - static
+      - test-engine-vm
+      - test-engine-web
+      - test-cli
+      - coverage
+      - publish-dry-run-engine
+      - publish-dry-run-cli
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify no required job failed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac
